@@ -96,7 +96,7 @@ end
 function HUD.draw(fm, player, roundScore, x, y, w)
     local f, k = Theme.fonts, scale(w)
     local function Z(n) return n * k end
-    local boss = fm:is_boss(fm.floor)
+    local boss = fm.boss
 
     -- sidebar background
     Theme.color("sidebar")
@@ -110,7 +110,7 @@ function HUD.draw(fm, player, roundScore, x, y, w)
     Theme.box(hx, hy, hw, hh, boss and "button_red" or "header")
     love.graphics.setFont(f.num)
     Theme.color("text")
-    Theme.printf(boss and ("BOSS  Floor " .. fm.floor) or ("Floor " .. fm.floor),
+    Theme.printf(boss and boss.name or ("Floor " .. fm.floor),
         hx, hy + (hh - 6 - f.num:getHeight()) / 2, hw, "center")
 
     -- target (Balatro's blind box)
@@ -118,9 +118,9 @@ function HUD.draw(fm, player, roundScore, x, y, w)
     Theme.box(bx, by, bw, bh, "panel")
     love.graphics.setFont(f.small)
     Theme.color("text")
-    Theme.printf(boss and "Boss floor: one round less" or "Reach the target score",
+    Theme.printf(boss and boss.desc or "Reach the target score",
         bx, by + Z(14), bw, "center")
-    Theme.token(x + Z(36), y + Z(206), Z(168), boss)
+    Theme.token(x + Z(36), y + Z(206), Z(168), boss ~= nil)
     local ix, iy, iw, ih = x + Z(222), y + Z(190), Z(362), Z(188)
     Theme.box(ix, iy, iw, ih, "inset")
     love.graphics.setFont(f.normal)

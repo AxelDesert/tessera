@@ -63,7 +63,9 @@ function Scoring.compute(values, jokers, extra)
     local chips, mult = 0, Scoring.BASE_MULT
     local steps, names = {}, {}
 
+    local scale = extra and extra.chip_scale or 1        -- boss "The Flint": combos give fewer Chips
     for _, e in ipairs(entries) do
+        if scale ~= 1 then e.chips = math.floor(e.chips * scale) end
         chips, mult = chips + e.chips, mult + e.mult
         names[#names + 1] = e.label
         steps[#steps + 1] = {
