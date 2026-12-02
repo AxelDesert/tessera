@@ -489,6 +489,8 @@ function Trailer.attach(getters)
         Menu.onPlay = function()
             onPlay()
             local p = api.player()
+            local fm = api.fm()
+            fm.bosses, fm.boss = {}, nil             -- no boss rules: the scripted run must play out the same every time
             p.money = START.money
             local jokers = Trailer.ENDLESS and ENDLESS.jokers or START.jokers
             for _, id in ipairs(jokers) do p:add_joker(JOKER[id]).paid = JOKER[id].price end

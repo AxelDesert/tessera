@@ -105,7 +105,7 @@ local function reset()
     for i, d in ipairs(DICE_TYPES) do player.dice[i] = d end
     fm = FloorManager.new(player, { total_floors = 99 })
     fm:start_next_floor()
-    fm.is_boss = function() return false end              -- climbing floors stay plain floors
+    fm.bosses, fm.boss = {}, nil                          -- climbing floors stay plain floors
     panel = ScorePanel.new()
     dice = {}
     for i = 1, 6 do
