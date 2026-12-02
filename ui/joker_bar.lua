@@ -144,6 +144,13 @@ function JokerBar.draw(player, x, y, w)
             love.graphics.pop()
         elseif joker then
             JokerBar.drawCard(joker, cx, y - math.floor(10 * (lift[i] or 0) + 0.5), cardW, CARD_H)
+            if JokerBar.off and JokerBar.off(i) then          -- switched off by a boss
+                love.graphics.setColor(0, 0, 0, 0.62)
+                love.graphics.rectangle("fill", cx, y, cardW, CARD_H, 12, 12)
+                love.graphics.setFont(Theme.fonts.normal)
+                Theme.color("mult")
+                Theme.printf("OFF", cx, y + CARD_H / 2 - 18, cardW, "center")
+            end
         else
             Theme.box(cx, y, cardW, CARD_H, "inset")
             love.graphics.setFont(Theme.fonts.small)

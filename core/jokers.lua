@@ -29,7 +29,7 @@
 --   ctx.player, ctx.floor, ctx.boss, ctx.rounds_left, ctx.interest (what interest paid)
 --
 -- Returning nil means "does not trigger".
--- Prices follow the economy: ~$5 per floor + $1 per round left + interest, so $3-$9.
+-- Prices follow the economy (~$5 per floor + $1 per round left + interest) and the power of the joker, so $3-$9 (see PRICES at the end).
 
 local Jokers = {}
 
@@ -573,5 +573,73 @@ add("utility", "dice_maker", "Dice Maker", 7, "Floor cleared: 1 in 2 to improve 
         end
     end,
 })
+
+-- Price balance: the shop price follows how much a joker adds to a round (measured with
+-- a bot, see balance_report.md): $3 weak, $5 solid, $7-$9 run-defining.
+-- Jokers not listed here keep the price written in their definition.
+local PRICES = {
+    bookends = 3,
+    jackpot = 3,
+    lucky_seven = 3,
+    marathon = 3,
+    odd_todd = 3,
+    pip_counter = 3,
+    small_fry = 3,
+    trio = 3,
+    all_odd = 4,
+    bookworm = 4,
+    broken_record = 4,
+    clean_sweep = 4,
+    daredevil = 4,
+    double_trouble = 4,
+    loaded_dice = 4,
+    big_hand = 5,
+    countdown = 5,
+    dice_bag = 5,
+    furnace = 5,
+    plain_jane = 5,
+    quad_squad = 5,
+    quartz = 5,
+    rubber_duck = 5,
+    spare_parts = 5,
+    straight_shooter = 5,
+    triangle = 5,
+    two_is_company = 5,
+    coin_flip = 6,
+    even_steven = 6,
+    lone_wolf = 6,
+    middle_child = 6,
+    momentum = 6,
+    number_one = 6,
+    pentagon = 6,
+    rainy_day = 6,
+    sandcastle = 6,
+    sixer = 6,
+    snowflake = 6,
+    specialist = 6,
+    low_roller = 7,
+    odd_one_out = 7,
+    piggy_bank = 7,
+    scholar = 7,
+    stepladder = 7,
+    top_heavy = 7,
+    triple_threat = 7,
+    empty_chair = 8,
+    full_set = 8,
+    good_company = 8,
+    medley = 8,
+    tightrope = 8,
+    top_dog = 8,
+    warm_up = 8,
+    candle = 9,
+    fruit_machine = 9,
+    mountaineer = 9,
+    purist = 9,
+    solo_act = 9,
+    underdog = 9,
+}
+for _, joker in ipairs(Jokers.LIST) do
+    joker.price = PRICES[joker.id] or joker.price
+end
 
 return Jokers
