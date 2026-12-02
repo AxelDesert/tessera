@@ -24,6 +24,8 @@ local Background = require("ui.background")
 
 local Menu = { visible = true, mode = "main" }
 
+local Difficulty = require("core.difficulty")
+
 local W, H = Screen.W, Screen.H
 local FONT = "assets/fonts/Jersey10-Regular.ttf"
 local DW, DH = 206, 202          -- one die in assets/dice.png (3 x 2 sheet)
@@ -417,13 +419,31 @@ end
 local function buildScreens()
     ---- main -----------------------------------------------------------
     local main = {}
-    main.items = {
-        button("Play",        "button",        startGame),
-        button("How to play", "chips",         function() enter("howto") end),
-        button("Options",     "button_orange", function() enter("options") end),
-        button("Quit",        "button_red",    function() love.event.quit() end),
-    }
-    function main.layout() stack(main.items, W / 2 - 260, 575, 520, 84, 16) end
+    -- The difficulty row only exists once a difficulty was cleared (Settings.data.cleared_difficulty)
+    local playB   = button("Play",        "button",        startGame)
+    local howB    = button("How to play", "chips",         function() enter("howto") end)
+    local optB    = button("Options",     "button_orange", function() enter("options") end)
+    local quitB   = button("Quit",        "button_red",    function() love.event.quit() end)
+    local diffB   = choice("Difficulty", {}, nil, nil)
+    diffB.half = true                       -- clicking the left half = previous, right half = next
+    diffB.style = "button_red"
+    diffB.get = function() return clamp(Settings.data.difficulty, 1, #diffB.names) end
+    diffB.set = function(i) Settings.data.difficulty = i end
+    main.items = {}
+    function main.refresh()
+        local n = Settings.unlockedDifficulty(Difficulty.count())
+        diffB.names = {}
+        for i = 1, n do diffB.names[i] = Difficulty.LIST[i].name end
+        Settings.data.difficulty = clamp(Settings.data.difficulty, 1, n)
+        for i = #main.items, 1, -1 do main.items[i] = nil end
+        local list = n > 1 and { playB, diffB, howB, optB, quitB } or { playB, howB, optB, quitB }
+        for i, it in ipairs(list) do main.items[i] = it end
+    end
+    main.refresh()
+    function main.layout()
+        if #main.items > 4 then stack(main.items, W / 2 - 260, 565, 520, 72, 12)
+        else stack(main.items, W / 2 - 260, 575, 520, 84, 16) end
+    end
     function main.draw()
         drawHeroes()
         drawLogo(W / 2, 255)
@@ -433,14 +453,22 @@ local function buildScreens()
             local t = easeOutCubic((introT - 1.0 - (i - 1) * 0.08) / 0.35)
             love.graphics.push()
             love.graphics.translate(0, (1 - t) * 140)
-            if t > 0 then drawButton(it, i == sel) end
+            if t > 0 then
+                if it.kind == "choice" then
+                    it.label = "<  " .. it.names[it.get()] .. "  >"
+                    love.graphics.setFont(Theme.fonts.small)        -- what this difficulty changes, beside the row
+                    Theme.color("gold", i == sel and 1 or 0.7)
+                    Theme.printf(Difficulty.get(Settings.data.difficulty).desc, it.rect.x + it.rect.w + 60, it.rect.y + 20, 420, "left")
+                end
+                drawButton(it, i == sel)
+            end
             love.graphics.pop()
         end
         local d = Settings.data
         if d.runs > 0 and introT > 1.4 then
             love.graphics.setFont(Theme.fonts.small)
             Theme.color("dim")
-            Theme.printf(("BEST RUN: %d / 7 FLOORS   |   ESCAPES: %d   |   RUNS: %d"):format(d.best_floors, d.escapes, d.runs),
+            Theme.printf(("BEST RUN: %d FLOORS   |   ESCAPES: %d   |   RUNS: %d"):format(d.best_floors, d.escapes, d.runs),
                 0, H - 100, W, "center")
         end
     end
@@ -508,12 +536,12 @@ local function buildScreens()
 
     ---- how to play ----------------------------------------------------
     local STEPS = {
-        { "The goal",     "Every floor has a target score and a limited number of rounds. Reach the target before you run out. Clear all 12 floors to escape the casino." },
+        { "The goal",     "Every floor has a target score and a limited number of rounds. Reach the target before you run out. Clear all 12 floors to escape the casino, then escape for good or keep going in Endless. Clearing a difficulty unlocks the next one." },
         { "Roll",         "Press SPACE to roll your dice. Click the dice that score, then press ENTER to confirm. Every selected die must belong to a combo." },
         { "Chips x Mult", "Each combo adds Chips and Mult. Your score is Chips x Mult, so stacking Mult pays off. Press H any time to see every combo." },
         { "Push or bank", "After scoring, press R to roll the dice you have left, or B to bank your points. Use all six dice and you get six fresh ones: HOT DICE!" },
         { "Farkle!",      "If a roll has nothing that scores, you FARKLE and lose everything you built up in that round. Greed is expensive." },
-        { "Shop",         "Clearing a floor pays out cash, with interest on your savings. Spend it on Jokers that bend the rules, and click a Joker to sell it. Every 3rd floor is a boss that bends one rule: read its name in the sidebar." },
+        { "Shop",         "Clearing a floor pays out cash, with interest on your savings. The shop sells Jokers, special dice and cards, plus booster packs: open one and pick what you want. Jokers have rarities and work from left to right, so drag them to change their order; click one to sell it. Every 3rd floor is a boss that bends one rule: read its name in the sidebar." },
         { "Special dice", "The shop sells colored dice that replace one of your six for the whole run. Hover a die on the table to see what it does." },
         { "Cards",        "Combo cards upgrade the Chips or the Mult of a combo. Charms are one-time tricks. Click a card, or press its number, to use or sell it." },
     }
@@ -642,7 +670,10 @@ end
 
 function Menu.open(mode)
     Menu.visible, Menu.mode = true, mode
-    if mode == "main" then introT = 0 end
+    if mode == "main" then
+        introT = 0
+        if screens.main and screens.main.refresh then screens.main.refresh() end
+    end
     backSel = 1
     go(mode, 1)
 end
@@ -775,7 +806,8 @@ function Menu.mousepressed(mx, my, button)
                     play("tick")
                 end
             elseif it.kind == "choice" then
-                cycle(it, mx < it.rect.x + it.rect.w - 250 and mx > it.rect.x + it.rect.w - 480 and -1 or 1)   -- left half: previous
+                if it.half then cycle(it, mx < it.rect.x + it.rect.w / 2 and -1 or 1)
+                else cycle(it, mx < it.rect.x + it.rect.w - 250 and mx > it.rect.x + it.rect.w - 480 and -1 or 1) end   -- left half: previous
             else
                 activate(it)
             end

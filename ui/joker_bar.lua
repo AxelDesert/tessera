@@ -4,6 +4,8 @@
 --   JokerBar.draw(player, x, y, w)           the row of slots
 --   JokerBar.drawOverlay(player)             tooltip + sell button; draw it after everything else
 --   JokerBar.mousepressed(player, mx, my)    returns "sell", slot  |  true (click used)  |  nil
+--   JokerBar.mousereleased(player, mx, my)   drops a card that is being dragged (jokers can be reordered:
+--                                            their effects count from left to right)
 --   JokerBar.locked                          true while selling is not allowed (scoring, ...)
 --   JokerBar.cardCenter(player, slot, x, y, w)
 
@@ -14,6 +16,7 @@ local JokerIcons = require("ui.joker_icons")
 local Fx         = require("ui.fx")
 local CardFrames = require("ui.card_frames")
 local DiceBoard  = require("ui.dice_board")
+local Jokers     = require("core.jokers")
 
 local JokerBar = { locked = false }
 
@@ -39,13 +42,32 @@ local selected = nil   -- the joker (not its slot) whose sell button is shown
 local hovered = nil    -- slot under the mouse
 local rects = {}       -- card rectangles of the last draw
 local sellButton = Button.new("Sell", "button")
+local press = nil          -- { joker, x, y, wasSelected } between mouse down and up on a card
+local drag = nil           -- { joker, dx } while a card is carried
+local DRAG_START = 14      -- pixels the mouse must travel before a click becomes a drag
 
 function JokerBar.trigger(slot) kick[slot] = 1 end
 
 -- Call after a joker left the row: the other cards change slot
-function JokerBar.clear() kick, lift, selected, hovered = {}, {}, nil, nil end
+function JokerBar.clear() kick, lift, selected, hovered, press, drag = {}, {}, nil, nil, nil, nil end
 
 function JokerBar.update(dt)
+    if press and not drag and not JokerBar.locked and love.mouse.isDown(1) then
+        local mx, my = Screen.mouse()
+        if math.abs(mx - press.x) + math.abs(my - press.y) > DRAG_START then
+            drag = { joker = press.joker, grabX = press.x - press.cx, grabY = press.y - press.cy, mx = mx, my = my }
+            selected = press.wasSelected and press.joker or nil
+            Fx.play("pick")
+        end
+    elseif press and not love.mouse.isDown(1) then
+        press = nil
+    end
+    if drag then
+        local mx, my = Screen.mouse()
+        drag.tilt = math.max(-0.18, math.min(0.18, (mx - drag.mx) * 0.012))
+        drag.mx, drag.my = mx, my
+        if JokerBar.locked then drag, press = nil, nil end
+    end
     for slot, k in pairs(kick) do
         k = k - dt * 1.8
         kick[slot] = k > 0 and k or nil
@@ -100,14 +122,31 @@ function JokerBar.drawCard(joker, x, y, w, h, showDesc)
         JokerIcons.draw(joker.icon or joker.id, cx, cy, iconS)
     end
 
+    -- rarity (jokers only): a colored gem in the corner, and a word under the name on the shop cards
+    local rarity = style == "joker" and joker.rarity and Jokers.rarity(joker)
+    if rarity then
+        local c = rarity.color
+        local gx, gy = x + w - 30, y + 20
+        love.graphics.setColor(0.1, 0.12, 0.2, 1)
+        love.graphics.polygon("fill", gx, gy - 14, gx + 12, gy, gx, gy + 14, gx - 12, gy)
+        love.graphics.setColor(c[1], c[2], c[3], 1)
+        love.graphics.polygon("fill", gx, gy - 10, gx + 8, gy, gx, gy + 10, gx - 8, gy)
+        love.graphics.setColor(1, 1, 1, 0.55)
+        love.graphics.polygon("fill", gx, gy - 10, gx + 3, gy - 3, gx - 3, gy - 3)
+    end
+
     local text = CardFrames.TEXT[style]
     love.graphics.setFont(showDesc and Theme.fonts.normal or Theme.fonts.small)
     love.graphics.setColor(text[1])
     fitted(joker.name, x + w / 2, y + tileH + (showDesc and 8 or 4), w - 36)
     if showDesc then
         love.graphics.setFont(Theme.fonts.small)
+        if rarity then
+            love.graphics.setColor(rarity.color[1] * 0.8, rarity.color[2] * 0.8, rarity.color[3] * 0.8, 1)
+            love.graphics.printf(rarity.name, x + 22, y + tileH + 44, w - 44, "center")
+        end
         love.graphics.setColor(text[2])
-        love.graphics.printf(joker.desc, x + 22, y + tileH + 56, w - 44, "center")
+        love.graphics.printf(joker.desc, x + 22, y + tileH + (rarity and 72 or 56), w - 44, "center")
     end
 end
 
@@ -117,10 +156,20 @@ function JokerBar.draw(player, x, y, w)
     local mx, my = Screen.mouse()
     rects, hovered = {}, nil
     JokerBar.lastY = y
+    JokerBar.cardW, JokerBar.startX = cardW, startX
+
+    -- what is shown in each slot; the carried card leaves a gap where it would land
+    local list = {}
+    for i, joker in ipairs(player.jokers) do list[i] = joker end
+    if drag then
+        for i, joker in ipairs(list) do if joker == drag.joker then table.remove(list, i) break end end
+        local target = math.max(1, math.min(#player.jokers, math.floor((mx - startX) / (cardW + GAP)) + 1))
+        table.insert(list, target, false)
+    end
 
     for i = 1, n do
         local cx = startX + (i - 1) * (cardW + GAP)
-        local joker = player.jokers[i]
+        local joker = list[i]
         local k = kick[i]
         if joker then
             rects[i] = { x = cx, y = y, w = cardW, h = CARD_H, joker = joker }
@@ -154,8 +203,15 @@ function JokerBar.draw(player, x, y, w)
         else
             Theme.box(cx, y, cardW, CARD_H, "inset")
             love.graphics.setFont(Theme.fonts.small)
-            Theme.color("dim", 0.5)
-            love.graphics.printf("empty", cx, y + CARD_H / 2 - 17, cardW, "center")
+            if joker == false then                      -- the gap of the carried card
+                Theme.color("gold", 0.8)
+                love.graphics.setLineWidth(4)
+                love.graphics.rectangle("line", cx + 6, y + 6, cardW - 12, CARD_H - 12, 12, 12)
+                love.graphics.setLineWidth(1)
+            else
+                Theme.color("dim", 0.5)
+                love.graphics.printf("empty", cx, y + CARD_H / 2 - 17, cardW, "center")
+            end
         end
     end
 
@@ -198,13 +254,29 @@ local function drawTooltip(player, r, sellShown)
         Theme.printf(info, x + pad, ty, w - pad * 2, "center")
         ty = ty + lh
     end
-    love.graphics.setColor(c[1], c[2], c[3], 1)
-    Theme.printf(KIND_NAME[joker.kind] or "", x + pad, ty + 4, w - pad * 2, "left")
+    local rarity = joker.rarity and Jokers.rarity(joker)
+    if rarity then
+        love.graphics.setColor(rarity.color[1], rarity.color[2], rarity.color[3], 1)
+        Theme.printf(rarity.name .. (KIND_NAME[joker.kind] and ("  -  " .. KIND_NAME[joker.kind]) or ""), x + pad, ty + 4, w - pad * 2, "left")
+    else
+        love.graphics.setColor(c[1], c[2], c[3], 1)
+        Theme.printf(KIND_NAME[joker.kind] or "", x + pad, ty + 4, w - pad * 2, "left")
+    end
     Theme.color("gold")
     Theme.printf("Sells for $" .. player:sell_value(joker), x + pad, ty + 4, w - pad * 2, "right")
 end
 
 function JokerBar.drawOverlay(player)
+    if drag then
+        local cw = JokerBar.cardW or CARD_W
+        love.graphics.push()
+        love.graphics.translate(drag.mx - drag.grabX, drag.my - drag.grabY - 14)
+        love.graphics.rotate(drag.tilt or 0)
+        love.graphics.scale(1.08)
+        JokerBar.drawCard(drag.joker, -cw / 2, -CARD_H / 2, cw, CARD_H)
+        love.graphics.pop()
+        return
+    end
     local slot = selectedSlot()
     if slot and not JokerBar.locked then
         local r = rects[slot]
@@ -221,12 +293,38 @@ function JokerBar.mousepressed(player, mx, my)
     if slot and not JokerBar.locked and sellButton:hit(mx, my) then return "sell", slot end
     for _, r in pairs(rects) do
         if mx >= r.x and mx <= r.x + r.w and my >= r.y and my <= r.y + r.h then
+            press = { joker = r.joker, x = mx, y = my, cx = r.x + r.w / 2 - 0, cy = r.y + r.h / 2, wasSelected = selected == r.joker }
+            press.cx, press.cy = press.cx, press.cy
             selected = (selected ~= r.joker) and r.joker or nil
             Fx.play(selected and "pick" or "unpick")
             return true
         end
     end
     selected = nil
+end
+
+-- Releases the mouse: a carried joker lands in the slot under the cursor
+function JokerBar.mousereleased(player, mx, my)
+    press = nil
+    if not drag then return false end
+    local joker = drag.joker
+    drag = nil
+    local startX, cardW = JokerBar.startX or 0, JokerBar.cardW or CARD_W
+    local target = math.max(1, math.min(#player.jokers, math.floor((mx - startX) / (cardW + GAP)) + 1))
+    for i, other in ipairs(player.jokers) do
+        if other == joker then
+            if i ~= target then
+                table.remove(player.jokers, i)
+                table.insert(player.jokers, target, joker)
+                kick, lift = {}, {}
+                kick[target] = 1
+                Fx.play("chip")
+            end
+            break
+        end
+    end
+    selected = joker
+    return true
 end
 
 JokerBar.HEIGHT = CARD_H

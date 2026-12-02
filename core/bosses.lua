@@ -54,6 +54,15 @@ for _, b in ipairs(Bosses.LIST) do BY_ID[b.id] = b end
 
 function Bosses.get(id) return BY_ID[id] end
 
+-- A random boss of one of these tiers (Endless mode)
+function Bosses.random(tiers)
+    local pool = {}
+    for _, b in ipairs(Bosses.LIST) do
+        for _, t in ipairs(tiers) do if b.tier == t then pool[#pool + 1] = b end end
+    end
+    return pool[math.random(#pool)]
+end
+
 -- One boss per boss floor of the run. count = number of boss floors; ids = optional fixed list (tests)
 function Bosses.plan(count, ids)
     local plan = {}

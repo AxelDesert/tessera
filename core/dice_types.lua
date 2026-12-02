@@ -36,7 +36,7 @@ DiceTypes.LIST = {
       end },
     { id = "phoenix", name = "Phoenix Die", price = 7, desc = "Unscored: rerolls one Farkle per floor", tint = { 1, 0.62, 0.30 },
       rescue = true },
-    { id = "wild", name = "Wild Die", price = 8, desc = "Any face, in combos of 3+ dice", tint = { 0.75, 1, 0.70 },
+    { id = "wild", name = "Wild Die", price = 8, desc = "Any face in a combo of 3+ dice (one per score)", tint = { 0.75, 1, 0.70 },
       wild = true },
 }
 

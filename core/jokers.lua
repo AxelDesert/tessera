@@ -642,4 +642,23 @@ for _, joker in ipairs(Jokers.LIST) do
     joker.price = PRICES[joker.id] or joker.price
 end
 
+-- Rarity (Balatro style): decides how often a joker shows up in the shop and the color of its card.
+-- By default it follows the price ($3-5 common, $6 uncommon, $7-8 rare, $9 legendary); give a joker
+-- `rarity = "rare"` in its definition (or add it to RARITY_OF below) to override.
+Jokers.RARITIES = {
+    { id = "common",    name = "Common",    weight = 70, color = { 0.31, 0.62, 0.95 } },
+    { id = "uncommon",  name = "Uncommon",  weight = 22, color = { 0.26, 0.78, 0.46 } },
+    { id = "rare",      name = "Rare",      weight = 7,  color = { 0.96, 0.32, 0.30 } },
+    { id = "legendary", name = "Legendary", weight = 1,  color = { 0.74, 0.46, 0.98 } },
+}
+local RARITY_BY_ID = {}
+for _, r in ipairs(Jokers.RARITIES) do RARITY_BY_ID[r.id] = r end
+function Jokers.rarity(joker) return RARITY_BY_ID[joker.rarity or "common"] end
+
+local RARITY_OF = {}
+for _, joker in ipairs(Jokers.LIST) do
+    local p = joker.price
+    joker.rarity = joker.rarity or RARITY_OF[joker.id] or (p >= 9 and "legendary" or p >= 7 and "rare" or p == 6 and "uncommon" or "common")
+end
+
 return Jokers

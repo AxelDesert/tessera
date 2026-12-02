@@ -15,6 +15,9 @@ FloorManager.CONFIG = {
     boss_every       = 3,       -- every 3rd floor is a boss (see bosses.lua for the rules)
     boss_target_mult = 1,       -- on top of the boss's own target_mult
     round_to         = 50,      -- scores are multiples of 50
+    target_scale     = 1,       -- difficulty (core/difficulty.lua) multiplies the targets...
+    boss_rounds      = 0,       -- ...and adds rounds to boss floors
+    endless_growth   = 1.4,     -- Endless mode (after the last floor): target x1.4 per floor
 
     -- Money paid when a floor is cleared (Balatro style, see compute_payout)
     base_reward      = 5,       -- $ for a normal floor
@@ -31,6 +34,7 @@ function FloorManager.new(player, config)
     self.cfg = setmetatable(config or {}, { __index = FloorManager.CONFIG })
     self.floor = 0
     self.state = "idle"  -- idle | playing | game_won | game_lost
+    self.endless = false -- true once the player chose to go on after the last floor
     self.boss = nil      -- the boss of the current floor (bosses.lua), nil on a normal floor
     self.bosses = Bosses.plan(math.floor(self.cfg.total_floors / self.cfg.boss_every), self.cfg.boss_ids)
     return self
@@ -43,12 +47,18 @@ end
 -- The boss of floor n (nil on a normal floor)
 function FloorManager:boss_of(n)
     if not self:is_boss(n) then return nil end
-    return self.bosses[math.floor(n / self.cfg.boss_every)]
+    local i = math.floor(n / self.cfg.boss_every)
+    if not self.bosses[i] then self.bosses[i] = Bosses.random({ 3, 4 }) end      -- Endless: any strong boss
+    return self.bosses[i]
 end
 
 function FloorManager:get_target(n)
     local c = self.cfg
-    local t = c.targets and c.targets[n] or c.base_target * (c.growth ^ (n - 1))
+    local t
+    if c.targets and c.targets[n] then t = c.targets[n]
+    elseif c.targets then t = c.targets[#c.targets] * c.endless_growth ^ (n - #c.targets)      -- Endless
+    else t = c.base_target * (c.growth ^ (n - 1)) end
+    t = t * c.target_scale
     local boss = self:boss_of(n)
     if boss then t = t * c.boss_target_mult * (boss.target_mult or 1) end
     return math.floor(t / c.round_to + 0.5) * c.round_to
@@ -56,12 +66,13 @@ end
 
 function FloorManager:get_rounds(n)
     local boss = self:boss_of(n)
-    return self.cfg.rounds_per_floor + (boss and boss.rounds or 0)
+    return self.cfg.rounds_per_floor + (boss and (boss.rounds or 0) + self.cfg.boss_rounds or 0)
 end
 
 -- Base reward of floor n (what the HUD shows as "to earn")
 function FloorManager:get_rewards(n)
-    return self:is_boss(n) and self.cfg.boss_reward or self.cfg.base_reward
+    local base = self:is_boss(n) and self.cfg.boss_reward or self.cfg.base_reward
+    return base + math.max(0, n - self.cfg.total_floors)       -- Endless: +$1 per floor past the last one
 end
 
 -- Everything the player earns for clearing the current floor, line by line:
@@ -145,15 +156,26 @@ function FloorManager:_clear_floor()
     self.player:notify("on_floor", self.player)
     self.player.floors_cleared = self.player.floors_cleared + 1
 
-    if self.floor >= self.cfg.total_floors then
-        self:collect_payout()          -- no cash-out screen after the last floor
+    if self.floor >= self.cfg.total_floors and not self.endless then
+        -- the player now chooses: end_run() (escape) or continue_endless() (see main.lua)
         self.state = "game_won"
-        self.player:escape()
         return "game_won"
     end
     self.state = "floor_cleared"
     -- main shows the cash-out screen, calls collect_payout(), then the shop
     return "floor_cleared"
+end
+
+-- After the last floor: leave the casino with the loot (no cash-out screen)
+function FloorManager:end_run()
+    self:collect_payout()
+    self.player:escape()
+end
+
+-- After the last floor: keep climbing. Goes through the normal cash-out screen and shop.
+function FloorManager:continue_endless()
+    self.endless = true
+    self.state = "floor_cleared"
 end
 
 return FloorManager

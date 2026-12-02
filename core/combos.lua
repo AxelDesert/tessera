@@ -125,11 +125,13 @@ end
 -- Gives wild dice the faces that score best. wild[i] = true for wild dice.
 -- all = every die must be used (a selection). Returns nil when that is impossible.
 -- A wild die may join any combo of 3+ dice but never counts as a lone 1 or 5.
+-- Only the first wild die of a selection is wild: the others keep the face they rolled.
 function Combos.resolve(values, wild, comboLevels, all)
     local slots, try = {}, {}
     for i, v in ipairs(values) do
         try[i] = v
-        if wild and wild[i] then slots[#slots + 1] = i end
+        if wild and wild[i] and #slots == 0 then slots[1] = i end   -- only ONE wild die counts per score:
+                                                                    -- with two, every roll scored and Hot Dice never ended
     end
     if #slots == 0 then return try end
 

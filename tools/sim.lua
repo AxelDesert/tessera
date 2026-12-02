@@ -104,50 +104,62 @@ local function playRound(p, fm)
 end
 
 local function buyBot(p, fm, shop, log)
-  local function try(tab)
-    for i, item in ipairs(shop.stock[tab]) do
-      if item and shop:has_room(tab) and p:can_afford(shop:price(item)) then return i, item end
-    end
-  end
-  -- jokers: buy any joker with room, cheap first; keep money for interest threshold lightly
-  local tries = 0
-  local function budget() return p.money - (p.money >= 25 and 0 or 0) end
+  local Shopm = require("core.shop")
   for pass = 1, 3 do
-    -- jokers
+    -- jokers: cheapest first
     if #p.jokers < p.max_jokers then
       local bestI, bestP
-      for i, item in ipairs(shop.stock.joker) do
-        if item and p:can_afford(shop:price(item)) and (not bestP or shop:price(item) < bestP) then bestI, bestP = i, shop:price(item) end
+      for i, item in ipairs(shop.stock.items) do
+        if item and Shopm.category(item) == "joker" and p:can_afford(shop:price(item)) and (not bestP or shop:price(item) < bestP) then bestI, bestP = i, shop:price(item) end
       end
-      if bestI then shop:buy("joker", bestI) end
+      if bestI then shop:buy(bestI) end
     end
-    -- combo cards then use immediately (upgrade chips/mult alternately)
-    for i, item in ipairs(shop.stock.card) do
-      if item and item.kind == "combo" and p:can_afford(shop:price(item)) and p:has_consumable_room() then
-        shop:buy("card", i)
-      end
+    -- combo cards, used at once (chips or mult at random)
+    for i, item in ipairs(shop.stock.items) do
+      if item and item.kind == "combo" and p:can_afford(shop:price(item)) and p:has_consumable_room() then shop:buy(i) end
     end
     for s = #p.consumables, 1, -1 do
       local c = p.consumables[s]
-      if c.kind == "combo" then
-        local lv = p.levels[c.combo.id]
-        local track = (math.random(2) == 1) and "chips" or "mult"
-        p:use_consumable(s, { player = p, fm = fm }, track)
+      if c.kind == "combo" then p:use_consumable(s, { player = p, fm = fm }, (math.random(2) == 1) and "chips" or "mult") end
+    end
+    -- a few good dice
+    for i, item in ipairs(shop.stock.items) do
+      if item and item.kind == "die" and p:can_afford(shop:price(item)) and (item.id == "sapphire" or item.id == "ruby" or item.id == "crystal" or item.id == "iron") then
+        for slot = 1, 6 do if p.dice[slot] == "plain" then shop:buy(i, slot) break end end
       end
     end
-    -- dice: buy sapphire/ruby/gold/crystal if affordable and plain die available
-    for i, item in ipairs(shop.stock.die) do
-      if item and p:can_afford(shop:price(item)) and (item.id == "sapphire" or item.id == "ruby" or item.id == "crystal" or item.id == "iron") then
-        for slot = 1, 6 do if p.dice[slot] == "plain" then shop:buy("die", i, slot) break end end
+    if p.money >= 14 and #p.jokers < p.max_jokers and pass < 3 then shop:reroll() end
+  end
+  -- booster packs: open what the bot can pay while keeping $2; take the most expensive joker / combo / good die
+  for i, pack in ipairs(shop.stock.packs) do
+    if pack and p.money >= pack.price + 2 then
+      local room = pack.kind == "joker" and #p.jokers < p.max_jokers or pack.kind == "combo" and p:has_consumable_room() or pack.kind == "die"
+      if room and pack.kind ~= "charm" then
+        local open = shop:open_pack(i)
+        for _ = 1, open and open.pack.pick or 0 do
+          local best, bi
+          for k, c in ipairs(open.choices) do
+            local score = c and (c.price or 0)
+            if c and pack.kind == "die" and not (c.id == "sapphire" or c.id == "ruby" or c.id == "crystal" or c.id == "iron") then score = nil end
+            if score and (not best or score > best) then best, bi = score, k end
+          end
+          if bi then
+            local slot
+            if pack.kind == "die" then for sl = 1, 6 do if p.dice[sl] == "plain" then slot = sl break end end end
+            if pack.kind ~= "die" or slot then shop:take(open, bi, slot) end
+          end
+        end
+        for s = #p.consumables, 1, -1 do
+          local c = p.consumables[s]
+          if c.kind == "combo" then p:use_consumable(s, { player = p, fm = fm }, (math.random(2) == 1) and "chips" or "mult") end
+        end
       end
     end
-    -- reroll jokers when rich
-    if p.money >= 14 and #p.jokers < p.max_jokers and pass < 3 then shop:reroll("joker") end
   end
 end
 
 local function run(opts)
-  local p = Player.new({ money = 4 })
+  local p = Player.new({ money = opts.money or 4 })
   local fm = FM.new(p, opts.cfg)
   if opts.setup then opts.setup(fm, p) end
   local floors, perFloor = 0, {}
@@ -180,13 +192,17 @@ local function run(opts)
     end
     perFloor[fm.floor] = { score = fm.score, target = fm.target, left = fm.rounds_left, total = fm.rounds_total, won = res ~= "game_lost", boss = fm.boss and fm.boss.id }
     if res == "game_lost" then break end
+    if res == "game_won" then
+      if not opts.endless then fm:end_run() break end
+      fm:continue_endless()
+    end
     fm:collect_payout()
-    if res == "game_won" then break end
+    if fm.floor >= 40 then break end
     local shop = Shop.new(p, opts.shopcfg)
     buyBot(p, fm, shop)
     perFloor[fm.floor].money, perFloor[fm.floor].jk = p.money, #p.jokers
   end
-  return fm.floor, fm.state == "game_won", perFloor, p
+  return fm.floor, (perFloor[12] and perFloor[12].won) or false, perFloor, p
 end
 
 local BS
@@ -212,9 +228,11 @@ local function batch(label, opts)
   end
   local bs = {}
   for _, r in pairs(opts._bossStats or {}) do end
-  print(("== %s: win %.1f%%"):format(label, wins / n * 100))
+  local sum = 0
+  for fl, c in pairs(reached) do sum = sum + fl * c end
+  print(("== %s: win %.1f%%  (avg last floor %.1f)"):format(label, wins / n * 100, sum / n))
   local out = {}
-  for fl = 1, 20 do
+  for fl = 1, 30 do
     local c = clearRate[fl]
     if c then out[#out + 1] = ("F%d %.0f%% (spare %.2f)"):format(fl, c[1] / c[2] * 100, c[1] > 0 and margin[fl] / c[1] or 0) end
   end

@@ -210,42 +210,32 @@ local function decide()
     end
 end
 
--- fills the shop with what the script buys, plus filler
+-- fills the shop with what the script buys (jokers, then dice, then cards, in slots 1..n), plus filler
 local function stockShop(floor)
     local shop = api.shop()
     local plan, player = SHOPS[floor] or {}, api.player()
-    local function fill(tab, wanted, lookup)
-        local list, used = {}, {}
-        for _, w in ipairs(wanted) do
-            local id = type(w) == "table" and w[1] or w
-            list[#list + 1], used[id] = lookup[id], true
-        end
-        for _, id in ipairs(FILLER[tab]) do
-            if #list >= shop.count[tab] then break end
-            if not used[id] and not (tab == "joker" and player:has_joker(id)) then list[#list + 1], used[id] = lookup[id], true end
-        end
-        shop.stock[tab] = list
+    local list, used = {}, {}
+    for _, id in ipairs(plan.joker or {}) do list[#list + 1], used[id] = JOKER[id], true end
+    for _, d in ipairs(plan.die or {}) do list[#list + 1] = DIE[d[1]] end
+    for _, c in ipairs(plan.card or {}) do list[#list + 1] = CARD[c[1]] end
+    local planned = #list
+    for _, id in ipairs(FILLER.joker) do
+        if #list >= math.max(planned, #shop.stock.items) then break end
+        if not used[id] and not player:has_joker(id) then list[#list + 1], used[id] = JOKER[id], true end
     end
-    fill("joker", plan.joker or {}, JOKER)
-    fill("die", plan.die or {}, DIE)
-    fill("card", plan.card or {}, CARD)
+    shop.stock.items = list
 
     -- enough cash for the script (the counter in the sidebar counts it up)
     local cost = 0
-    for _, tab in ipairs({ "joker", "die", "card" }) do
-        for i = 1, #(plan[tab] or {}) do cost = cost + shop:price(shop.stock[tab][i]) end
-    end
+    for i = 1, planned do cost = cost + shop:price(list[i]) end
     if player.money < cost + 3 then player:add_money(cost + 3 - player.money) end
 end
 
 local function shopping(floor)
     local shop, screen = api.shop()
     local plan, player = SHOPS[floor] or {}, api.player()
-    local function tabClick(tab)
-        push(call(function() now(clickAt(center(screen.tabButtons[tab]))) end), wait(0.2))
-    end
-    local function buy(tab, i)
-        push(wait(0.6), call(function() now(clickAt(center(screen.buyButtons[tab][i]))) end), wait(0.7))
+    local function buy(i)
+        push(wait(0.6), call(function() now(clickAt(center(screen.buyButtons[i]))) end), wait(0.7))
     end
     push(wait(1.4))
 
@@ -259,18 +249,17 @@ local function shopping(floor)
             end
         end))
     end
-    for i = 1, #(plan.joker or {}) do
-        tabClick("joker") buy("joker", i)
-    end
-    for i, d in ipairs(plan.die or {}) do
-        tabClick("die") buy("die", i)
+    local slot = 0
+    for _ in ipairs(plan.joker or {}) do slot = slot + 1 buy(slot) end
+    for _, d in ipairs(plan.die or {}) do
+        slot = slot + 1 buy(slot)
         push(wait(0.5), call(function()
             local r = screen.dieRects and screen.dieRects[d[2]]
             if r then now(clickAt(center(r))) end
         end), wait(0.8))
     end
-    for i, c in ipairs(plan.card or {}) do
-        tabClick("card") buy("card", i)
+    for _, c in ipairs(plan.card or {}) do
+        slot = slot + 1 buy(slot)
         if c[2] then push(call(function() now(useCard(c[1], c[2])) end), wait(0.1)) end
     end
     push(wait(0.9), call(function() now(clickAt(center(screen.nextButton))) end), wait(0.5))

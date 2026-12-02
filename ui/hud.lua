@@ -200,7 +200,7 @@ function HUD.draw(fm, player, roundScore, x, y, w)
     -- floor / round
     local round = math.min(fm.rounds_total, fm.rounds_total - fm.rounds_left + 1)
     cx, cy, mw = statBox("Floor", x + Z(242), y + Z(1176) + s, Z(170), Z(128), k)
-    fraction(tostring(fm.floor), tostring(fm.cfg.total_floors), "orange", cx, cy, mw)
+    fraction(tostring(fm.floor), fm.endless and "inf" or tostring(fm.cfg.total_floors), "orange", cx, cy, mw)
     cx, cy, mw = statBox("Round", x + Z(428), y + Z(1176) + s, Z(170), Z(128), k)
     fraction(tostring(round), tostring(fm.rounds_total), "orange", cx, cy, mw)
 

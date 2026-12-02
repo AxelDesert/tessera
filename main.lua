@@ -29,6 +29,9 @@ local HotDice      = require("ui.hot_dice")
 local Menu         = require("ui.menu")
 local Fx           = require("ui.fx")
 local Celebration  = require("ui.celebration")
+local Defeat       = require("ui.defeat")
+local RunChoice    = require("ui.run_choice")
+local Difficulty   = require("core.difficulty")
 
 local ROLL_TIME = 0.8
 local START_MONEY = 4   -- like Balatro
@@ -51,6 +54,7 @@ local bank = nil            -- { result, points, hold } while the banked points 
 local afterCelebration = nil
 
 local player, fm, shop, shopScreen, cashoutScreen
+local runDifficulty, shopRules = 1, {}      -- difficulty of this run (core/difficulty.lua) and its shop rules
 local scorePanel
 
 local function resetDice()
@@ -63,10 +67,13 @@ local function resetDice()
 end
 
 local function newGame()
-    player = Player.new({ money = START_MONEY })
+    runDifficulty = math.max(1, math.min(Settings.data.difficulty, Settings.unlockedDifficulty(Difficulty.count())))
+    local rules = Difficulty.configs(runDifficulty)
+    shopRules = rules.shop
+    player = Player.new({ money = rules.money })
     ComboHelp.levels = player.levels
     ConsumableBar.clear()
-    fm = FloorManager.new(player)
+    fm = FloorManager.new(player, rules.fm)
     fm:start_next_floor()
     resetDice()
     scorePanel:reset()
@@ -76,6 +83,7 @@ local function newGame()
     message = "Press SPACE to roll"
     scoreC:snap(0); roundC:snap(0); moneyC:snap(player.money)
     bank, afterCelebration, Celebration.active = nil, nil, false
+    Defeat.stop()
 end
 
 -- Effects for each step of the score animation (see ScorePanel.onStep)
@@ -152,7 +160,8 @@ function love.load()
     Menu.onCombos = function() ComboHelp.open = true end
     Menu.overlayOpen = function() return ComboHelp.open end
     Menu.runInfo  = function()
-        return ("FLOOR %d / %d   |   $%d"):format(fm.floor, fm.cfg.total_floors, player.money)
+        return ("%s%s   |   FLOOR %d%s   |   $%d"):format(Difficulty.get(runDifficulty).name:upper(), fm.endless and " ENDLESS" or "",
+            fm.floor, fm.endless and "" or (" / " .. fm.cfg.total_floors), player.money)
     end
 end
 
@@ -225,7 +234,7 @@ end
 
 local function openShop()
     ConsumableBar.clear()
-    shop = Shop.new(player)
+    shop = Shop.new(player, shopRules)
     shopScreen = ShopScreen.new(shop, player, fm.lastReward)
     state, message = "shop", ""
 end
@@ -244,6 +253,19 @@ end
 local function openCashout()
     cashoutScreen = CashoutScreen.new(fm.lastPayout, player)
     state, message = "cashout", ""
+end
+
+-- After the last floor: leave the casino, or keep climbing (Endless)
+local function chooseAfterWin(pick)
+    if pick == "endless" then
+        fm:continue_endless()
+        Fx.play("bank")
+        openCashout()                      -- the usual cash-out, then the shop, then floor 13
+    else
+        fm:end_run()
+        state = "won"
+        message = ("YOU ESCAPED THE CASINO! +$%d  |  Press R to play again"):format(fm.lastReward)
+    end
 end
 
 local function leaveCashout()
@@ -273,15 +295,29 @@ local function resolveRound(result, points, farkled)
     elseif result == "game_won" then
         state, message = "celebrating", ""
         Settings.recordRun(player.floors_cleared, true)
+        local unlocked = Settings.recordClear(runDifficulty, Difficulty.count())
         Celebration.start("YOU ESCAPED!", "The casino could not hold you")
         afterCelebration = function()
-            state = "won"
-            message = ("YOU ESCAPED THE CASINO! +$%d  |  Press R to play again"):format(fm.lastReward)
+            state = "choice"                       -- escape now, or Endless (ui/run_choice.lua)
+            RunChoice.start({ floors = fm.cfg.total_floors, reward = fm.lastReward, difficulty = Difficulty.get(runDifficulty).name,
+                              unlocked = unlocked and Difficulty.get(Settings.unlockedDifficulty(Difficulty.count())).name or nil })
         end
     elseif result == "game_lost" then
         state = "lost"
-        Settings.recordRun(player.floors_cleared, false)
-        message = (farkled and "FARKLE! " or "") .. "Out of rounds, you lose.  Press R to restart"
+        if farkled then FarkleAnim.trigger() end
+        if fm.endless then Settings.recordBest(player.floors_cleared) else Settings.recordRun(player.floors_cleared, false) end
+        local names = {}
+        for _, j in ipairs(player.jokers) do names[#names + 1] = j.name end
+        Defeat.start({
+            title = "YOU LOST",
+            subtitle = ((fm.endless and "Endless  -  " or "") .. "Floor %d  -  %s / %s points"):format(fm.floor, Scoring.formatNumber(fm.score), Scoring.formatNumber(fm.target)),
+            lines = {
+                ("%s     Floors cleared: %d%s     Farkles: %d     Money: $%d"):format(Difficulty.get(runDifficulty).name, player.floors_cleared, fm.endless and "" or (" / " .. fm.cfg.total_floors), player.stats.farkles, player.money),
+                #names > 0 and ("Jokers: " .. table.concat(names, ", ")) or "No jokers this run",
+            },
+            hint = "Press R for a new run",
+        }, farkled and 2.4 or 0.4)
+        message = ""
     end
 end
 
@@ -410,7 +446,7 @@ local function confirmSelection()
 end
 
 -- Selling is off while jokers are being counted or the run is over
-local LOCKED = { scoring = true, snapping = true, banking = true, celebrating = true, won = true, lost = true }
+local LOCKED = { choice = true, scoring = true, snapping = true, banking = true, celebrating = true, won = true, lost = true }
 local CARDS_OK = { ready = true, selecting = true, decide = true, farkled = true, shop = true }
 
 local function sellJoker(slot)
@@ -525,6 +561,7 @@ function love.update(dt)
     JokerBar.update(dt)
     DiceBoard.update(dt, dice, state == "selecting")
     FarkleAnim.update(dt)
+    Defeat.update(dt)
     HotDice.update(dt)
 
     -- sidebar counters
@@ -570,6 +607,7 @@ function love.update(dt)
     end
 
     if state == "cashout" then cashoutScreen:update(dt) end
+    if state == "shop" then shopScreen:update(dt) end
     if state == "scoring" then
         if scorePanel:update(dt) then finishScoring() end
         return
@@ -677,6 +715,8 @@ function love.draw()
         if state == "shop" then shopScreen:drawOverlay() end
     end
     Celebration.draw()
+    Defeat.draw()
+    if state == "choice" then RunChoice.draw() end
 
     love.graphics.setFont(Theme.fonts.small)
     Theme.color("dim", 0.6)
@@ -701,6 +741,11 @@ function love.mousepressed(mx, my, button)
     if HUD.comboButton:hit(mx, my) then ComboHelp.toggle() return end
     if HUD.newRunButton:hit(mx, my) then newGame() return end
     if state == "celebrating" then Celebration.skip() return end
+    if state == "choice" then
+        local pick = RunChoice.mousepressed(mx, my)
+        if pick then chooseAfterWin(pick) end
+        return
+    end
 
     if state == "cashout" then
         if cashoutScreen:mousepressed(mx, my) == "next" then leaveCashout() end
@@ -731,6 +776,12 @@ function love.mousepressed(mx, my, button)
     ConsumableBar.clear()
 end
 
+function love.mousereleased(mx, my, button)
+    if button ~= 1 then return end
+    mx, my = Screen.toGame(mx, my)
+    JokerBar.mousereleased(player, mx, my)
+end
+
 function love.keypressed(key)
     if key == "f11" then Settings.toggleFullscreen() return end
     if ComboHelp.open then
@@ -744,6 +795,11 @@ function love.keypressed(key)
 
     if state == "celebrating" then
         if key == "space" or key == "return" then Celebration.skip() end
+        return
+    end
+    if state == "choice" then
+        local pick = RunChoice.keypressed(key)
+        if pick then chooseAfterWin(pick) end
         return
     end
     if state ~= "cashout" then

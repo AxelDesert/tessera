@@ -10,15 +10,17 @@
 --   Settings.data.best_floors   most floors cleared in one run
 --   Settings.data.escapes       runs that escaped the casino
 --   Settings.data.runs          finished runs (won or lost)
+--   Settings.data.difficulty    difficulty chosen for the next run (1 = Normal, see core/difficulty.lua)
+--   Settings.data.cleared_difficulty   highest difficulty whose last floor was cleared (0 = none)
 
 local Settings = {}
 
 local FILE = "settings.cfg"
 local DEFAULTS = {
     music = 0.6, sfx = 0.7, fullscreen = false, shake = true, float = true, hints = true, background = 2,
-    best_floors = 0, escapes = 0, runs = 0,
+    best_floors = 0, escapes = 0, runs = 0, difficulty = 1, cleared_difficulty = 0,
 }
-local ORDER = { "music", "sfx", "fullscreen", "shake", "float", "hints", "background", "best_floors", "escapes", "runs" }
+local ORDER = { "music", "sfx", "fullscreen", "shake", "float", "hints", "background", "best_floors", "escapes", "runs", "difficulty", "cleared_difficulty" }
 
 Settings.data = {}
 for k, v in pairs(DEFAULTS) do Settings.data[k] = v end
@@ -69,6 +71,26 @@ end
 
 function Settings.toggleFullscreen()
     Settings.setFullscreen(not love.window.getFullscreen())
+end
+
+-- Difficulties the player can pick: the next one after the highest cleared
+function Settings.unlockedDifficulty(total)
+    return math.min(total, Settings.data.cleared_difficulty + 1)
+end
+
+-- Last floor of a difficulty cleared. Returns true when that unlocks a new difficulty.
+function Settings.recordClear(difficulty, total)
+    local d = Settings.data
+    local before = d.cleared_difficulty
+    if difficulty > before then d.cleared_difficulty = difficulty end
+    Settings.save()
+    return d.cleared_difficulty > before and d.cleared_difficulty < total
+end
+
+-- Endless mode: only the best floor counts (the run itself was recorded when floor 12 was cleared)
+function Settings.recordBest(cleared)
+    if cleared > Settings.data.best_floors then Settings.data.best_floors = cleared end
+    Settings.save()
 end
 
 -- Called by main when a run ends. `cleared` = floors cleared, `escaped` = won the run.
