@@ -5,50 +5,46 @@ local Settings = require("core.settings")
 local FarkleAnim = {
     active = false,
     timer = 0,
-    duration = 2.0, -- Increased slightly so you can see the whole 40-frame animation
+    duration = 2.8, -- 72 frames @ 30fps = 2.4s, plus a short hold on the final frame
     shake = 0,
     lines = {},
-    
+
     -- Spritesheet variables
     spritesheet = nil,
     quads = {},
     frameWidth = 0,
     frameHeight = 0,
-    
+
     -- Animation state
     currentFrame = 1,
-    frameTimer = 0,
-    fps = 24 -- 40 frames at 24fps takes about 1.6 seconds
+    fps = 30,
+    columns = 8,
+    rows = 9,
 }
 
 -- CALL THIS ONCE IN love.load() IN YOUR main.lua
 function FarkleAnim.load()
-    -- Load the spritesheet image
-    FarkleAnim.spritesheet = love.graphics.newImage("assets/farke_anim_spritesheet.png")
+    FarkleAnim.spritesheet = love.graphics.newImage("assets/farkle_anim_spritesheet.png")
+    FarkleAnim.spritesheet:setFilter("linear", "linear")
     FarkleAnim.quads = {}
 
     local imgW = FarkleAnim.spritesheet:getWidth()
     local imgH = FarkleAnim.spritesheet:getHeight()
-    
-    -- The grid is 5 columns by 8 rows based on your image
-    local columns = 5
-    local rows = 8
-    
-    FarkleAnim.frameWidth = imgW / columns
-    FarkleAnim.frameHeight = imgH / rows
-    
-    -- Generate Quads from left to right, top to bottom
-    for y = 0, rows - 1 do
-        for x = 0, columns - 1 do
-            local quad = love.graphics.newQuad(
+
+    FarkleAnim.frameWidth  = imgW / FarkleAnim.columns   -- 720
+    FarkleAnim.frameHeight = imgH / FarkleAnim.rows      -- 480
+
+    -- Generate Quads from left to right, top to bottom (72 frames)
+    for y = 0, FarkleAnim.rows - 1 do
+        for x = 0, FarkleAnim.columns - 1 do
+            table.insert(FarkleAnim.quads, love.graphics.newQuad(
                 x * FarkleAnim.frameWidth,
                 y * FarkleAnim.frameHeight,
                 FarkleAnim.frameWidth,
                 FarkleAnim.frameHeight,
                 imgW,
                 imgH
-            )
-            table.insert(FarkleAnim.quads, quad)
+            ))
         end
     end
 end
@@ -57,11 +53,8 @@ function FarkleAnim.trigger()
     FarkleAnim.active = true
     FarkleAnim.timer = 0
     FarkleAnim.shake = 40
-    
-    -- Reset animation to the first frame
     FarkleAnim.currentFrame = 1
-    FarkleAnim.frameTimer = 0
-    
+
     FarkleAnim.lines = {}
     for i = 1, 80 do
         table.insert(FarkleAnim.lines, {
@@ -76,25 +69,19 @@ end
 
 function FarkleAnim.update(dt)
     if not FarkleAnim.active then return end
-    
+
     FarkleAnim.timer = FarkleAnim.timer + dt
-    
-    -- 1. Advance the animation frames
-    FarkleAnim.frameTimer = FarkleAnim.frameTimer + dt
-    if FarkleAnim.frameTimer >= 1 / FarkleAnim.fps then
-        FarkleAnim.frameTimer = FarkleAnim.frameTimer - (1 / FarkleAnim.fps)
-        
-        -- Stop advancing at the last frame so the final "FARKLEEE!!!" stays on screen
-        if FarkleAnim.currentFrame < #FarkleAnim.quads then
-            FarkleAnim.currentFrame = FarkleAnim.currentFrame + 1
-        end
-    end
-    
+
+    -- 1. Frame is derived from elapsed time, so it never drifts or skips on lag spikes.
+    --    It clamps on the last frame so the final "Farkle!" stays on screen.
+    FarkleAnim.currentFrame = math.min(#FarkleAnim.quads,
+        math.floor(FarkleAnim.timer * FarkleAnim.fps) + 1)
+
     -- 2. Calm the screen shake
     if FarkleAnim.shake > 0 then
         FarkleAnim.shake = math.max(0, FarkleAnim.shake - (60 * dt))
     end
-    
+
     -- 3. Move the action lines
     for _, line in ipairs(FarkleAnim.lines) do
         line.distance = line.distance + (line.speed * dt)
@@ -111,22 +98,22 @@ end
 
 function FarkleAnim.draw()
     if not FarkleAnim.active then return end
-    
+
     local w, h = Screen.W, Screen.H
     local centerX, centerY = w / 2, h / 2
-    
+
     local amount = Settings.data.shake and FarkleAnim.shake or 0   -- Options > Screen shake
     local dx = (math.random() * 2 - 1) * amount
     local dy = (math.random() * 2 - 1) * amount
-    
+
     love.graphics.push()
     love.graphics.translate(dx, dy)
-    
+
     -- Dark background for emphasis
     love.graphics.setColor(0, 0, 0, 0.75)
     love.graphics.rectangle("fill", Screen.left - dx, Screen.top - dy,
         Screen.right - Screen.left, Screen.bottom - Screen.top)
-    
+
     -- Draw Action Lines
     love.graphics.push()
     love.graphics.translate(centerX, centerY)
@@ -139,23 +126,24 @@ function FarkleAnim.draw()
         love.graphics.pop()
     end
     love.graphics.pop()
-    
+
     -- Draw the current Spritesheet Frame
     love.graphics.setColor(1, 1, 1, 1)
     if FarkleAnim.spritesheet and #FarkleAnim.quads > 0 then
-        -- Scale the animation up since individual frames might be small
-        local scale = 1.8 
-        
+        -- Fit the 720x480 frame to ~80% of the screen (1.8 on a 1920x1080 screen).
+        -- Frames include room for the rings/sparks, so don't go much bigger than this.
+        local scale = math.min((w * 0.8) / FarkleAnim.frameWidth, (h * 0.8) / FarkleAnim.frameHeight)
+
         love.graphics.draw(
             FarkleAnim.spritesheet,
             FarkleAnim.quads[FarkleAnim.currentFrame],
             centerX, centerY,
-            0, -- rotation
+            0,
             scale, scale,
-            FarkleAnim.frameWidth / 2, FarkleAnim.frameHeight / 2 -- origin centered
+            FarkleAnim.frameWidth / 2, FarkleAnim.frameHeight / 2
         )
     end
-    
+
     love.graphics.pop()
 end
 
