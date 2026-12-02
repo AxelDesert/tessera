@@ -8,6 +8,7 @@ local FloorManager = require("core.floor_manager")
 local Shop         = require("core.shop")
 local Settings     = require("core.settings")
 local DiceTypes    = require("core.dice_types")
+local Bosses       = require("core.bosses")
 
 -- UI modules
 local Theme      = require("ui.theme")
@@ -24,6 +25,7 @@ local ShopScreen = require("ui.shop_screen")
 local CashoutScreen = require("ui.cashout_screen")
 local DiceBoard  = require("ui.dice_board")
 local FarkleAnim   = require("ui.animation")
+local HotDice      = require("ui.hot_dice")
 local Menu         = require("ui.menu")
 local Fx           = require("ui.fx")
 local Celebration  = require("ui.celebration")
@@ -39,6 +41,7 @@ local state = "ready" -- ready | rolling | selecting | scoring | snapping | deci
 local roundScore, message = 0, "Press SPACE to roll"
 local pendingScore = 0
 local scoreIndex = 0        -- scores made this round, for jokers
+local usedCombos = {}       -- combos scored this round (boss The Eye)
 local snapTimer = 0
 
 -- numbers shown in the sidebar count up/down to the real values (see HUD.counters)
@@ -67,7 +70,7 @@ local function newGame()
     fm:start_next_floor()
     resetDice()
     scorePanel:reset()
-    roundScore, scoreIndex = 0, 0
+    roundScore, scoreIndex, usedCombos = 0, 0, {}
     JokerBar.clear()
     state = "ready"
     message = "Press SPACE to roll"
@@ -130,6 +133,7 @@ function love.load()
     Background.load()
     DiceBoard.load()
     FarkleAnim.load()
+    HotDice.load()
     Fx.load()
     source = love.audio.newSource("audio/music.mp3", "stream")
     
@@ -213,6 +217,12 @@ local function rollFree(only)
     message = ""
 end
 
+-- Big red text in the play area when a boss does something
+local function bossBanner(text)
+    Fx.text(Screen.SIDEBAR_W + (Screen.W - Screen.SIDEBAR_W) / 2, 300, text, Theme.colors.mult, true)
+    Fx.shake(0.3)
+end
+
 local function openShop()
     ConsumableBar.clear()
     shop = Shop.new(player)
@@ -224,7 +234,8 @@ local function leaveShop()
     fm:start_next_floor()
     resetDice()
     scorePanel:reset()
-    roundScore = 0
+    roundScore, scoreIndex, usedCombos = 0, 0, {}
+    if fm.boss then bossBanner(fm.boss.name .. "  -  " .. fm.boss.desc) end
     scoreC:snap(0); roundC:snap(0)
     state, message = "ready", "Press SPACE to roll"
 end
@@ -288,11 +299,20 @@ local function endRound(points, farkled)
         end
         player:notify("on_farkle", player)
     elseif points > 0 then
+        local cut, note = Bosses.bank_value(fm.boss, points, fm.target)
+        if note then bossBanner(note) end
+        points = cut
         player:notify("on_bank", player)
     end
     player:notify("on_round", player)
 
+    if farkled then fm.rounds_left = fm.rounds_left - Bosses.farkle_cost(fm.boss) end   -- The Gambler, The House
     local result = fm:submit_round(points)
+    local tax = Bosses.round_tax(fm.boss)                                             -- The Tax Man
+    if tax > 0 and result ~= "game_lost" and player.money > 0 then
+        player.money = math.max(0, player.money - tax)
+        Fx.text(Screen.SIDEBAR_W / 2, 700, "-$" .. math.min(tax, player.money + tax), Theme.colors.mult, false)
+    end
     roundScore = 0
     scorePanel:reset()
 
@@ -308,14 +328,40 @@ local function endRound(points, farkled)
     end
 end
 
+-- ===== boss rules (core/bosses.lua) =====
+-- Faces of the picked dice, or nil; then the boss's verdict on that selection
+local function bossVerdict(vals, size)
+    if not vals then return true end
+    return Bosses.check_selection(fm.boss, Combos.evaluate(vals, player.levels), size, usedCombos)
+end
+
+-- With a restricting boss a roll can hold scoring dice and still be a Farkle
+local function hasLegalSelection()
+    local free = {}
+    for i, d in ipairs(dice) do if not d.kept then free[#free + 1] = { index = i, value = d.value, type = player.dice[i] } end end
+    for mask = 1, 2 ^ #free - 1 do
+        local pick, m = {}, mask
+        for k = 1, #free do
+            if m % 2 == 1 then pick[#pick + 1] = free[k] end
+            m = math.floor(m / 2)
+        end
+        local vals = resolved(pick, true)
+        if vals and Combos.isValidSelection(vals) and bossVerdict(vals, #pick) then return true end
+    end
+    return false
+end
+
 local function refreshPreview()
     local picked = diceInfo(isSelected)
     local vals = resolved(picked, true)
     if #picked == 0 then
         scorePanel:reset()
     elseif vals and Combos.isValidSelection(vals) then
+        local ok, why = bossVerdict(vals, #picked)
+        if not ok then scorePanel:preview(nil, why) return end
         scorePanel:preview(Scoring.compute(vals, {}, {
-            levels = player.levels, dice = picked, table = diceInfo(isOnTable), buffs = player.buffs }))
+            levels = player.levels, dice = picked, table = diceInfo(isOnTable), buffs = player.buffs,
+            chip_scale = fm.boss and fm.boss.chip_scale }))
     else
         scorePanel:preview(nil, "Not a scoring combination")
     end
@@ -332,7 +378,8 @@ local function jokerContext()
         combo_level = function(id) return player:combo_level(id) end,
         money = player.money, rounds_left = fm.rounds_left,
         round_index = fm.rounds_total - fm.rounds_left + 1,
-        floor = fm.floor, boss = fm:is_boss(fm.floor), joker_count = #player.jokers,
+        floor = fm.floor, boss = fm.boss ~= nil, boss_id = fm.boss and fm.boss.id, joker_count = #player.jokers,
+        chip_scale = fm.boss and fm.boss.chip_scale,
         max_jokers = player.max_jokers, stats = player.stats,
         score_index = scoreIndex, round_score = roundScore,
         floor_score = fm.score, target = fm.target,
@@ -346,10 +393,15 @@ local function confirmSelection()
         message = "Invalid selection: every selected die must be part of a combination"
         return
     end
+    local allowed, why = bossVerdict(vals, #resolved(diceInfo(isSelected), true))
+    if not allowed then message = why Fx.play("unpick") return end
     scoreIndex = scoreIndex + 1
-    local result = Scoring.compute(vals, player.jokers, jokerContext())
+    local result = Scoring.compute(vals, Bosses.scoring_jokers(fm), jokerContext())
     player.buffs.chips, player.buffs.xmult = nil, nil      -- one-use charms are spent
-    for _, e in ipairs(result.entries) do player.plays[e.id] = (player.plays[e.id] or 0) + 1 end
+    for _, e in ipairs(result.entries) do
+        player.plays[e.id] = (player.plays[e.id] or 0) + 1
+        usedCombos[e.id] = true
+    end
     player:notify("after", result.ctx)          -- growing jokers
     ConsumableBar.clear()
     pendingScore = result.total
@@ -402,8 +454,13 @@ local function charmGame()
     }
 end
 
+local function cardsLocked()
+    return Bosses.cards_locked(fm.boss) and fm.state == "playing" and state ~= "shop" and state ~= "cashout"
+end
+
 local function useCard(slot, track)
     if not CARDS_OK[state] then return end
+    if cardsLocked() then notice(fm.boss.name .. ": cards are locked") Fx.play("unpick") return end
     local cx, cy = ConsumableBar.center(slot)
     local ok, text = player:use_consumable(slot, charmGame(), track)
     if not ok then
@@ -462,11 +519,13 @@ function love.update(dt)
 
     Fx.update(dt)
     JokerBar.locked = LOCKED[state] or false
-    ConsumableBar.locked = not CARDS_OK[state]
+    ConsumableBar.locked = not CARDS_OK[state] or cardsLocked()
+    JokerBar.off = function(slot) return fm.state == "playing" and Bosses.joker_off(fm, slot) end
     for i, d in ipairs(dice) do d.type = player.dice[i] end
     JokerBar.update(dt)
     DiceBoard.update(dt, dice, state == "selecting")
     FarkleAnim.update(dt)
+    HotDice.update(dt)
 
     -- sidebar counters
     scoreC:set(fm.score); roundC:set(roundScore); moneyC:set(player.money)
@@ -529,8 +588,18 @@ function love.update(dt)
             end
             
             message = "+" .. pendingScore .. "  |  R = re-roll, B = bank"
-            if allKept then message = "HOT DICE! 6 fresh dice  |  R = re-roll, B = bank" end
+            if allKept then
+                message = "HOT DICE! 6 fresh dice  |  R = re-roll, B = bank"
+                HotDice.trigger(AREA_X + AREA_W / 2, 400)
+                Fx.shake(0.5)
+            end
             state = "decide"
+            Bosses.roll_glitch(fm)
+            local force, why = Bosses.forces_bank(fm.boss, scoreIndex, allKept)
+            if force then
+                bossBanner(why)
+                endRound(roundScore, false)
+            end
         end
     end
 
@@ -546,7 +615,7 @@ function love.update(dt)
     end
     if not stillRolling then
         local free = resolved(diceInfo(isFree))
-        if not Combos.canScore(free) then
+        if not Combos.canScore(free) or (Bosses.restricts_selection(fm.boss) and not hasLegalSelection()) then
             for i, d in ipairs(dice) do            -- a Phoenix die on the table saves one Farkle per floor
                 if not d.kept and not d.rescued and DiceTypes.get(player.dice[i]).rescue then
                     d.rescued = true
@@ -616,6 +685,7 @@ function love.draw()
     Fx.draw()
     love.graphics.pop()
 
+    HotDice.draw()
     FarkleAnim.draw()
     Menu.draw()          -- pause overlay + screen fades
     ComboHelp.draw()
@@ -692,7 +762,8 @@ function love.keypressed(key)
         leaveShop()
     elseif key == "space" and (state == "ready" or state == "farkled") then
         for _, d in ipairs(dice) do d.kept, d.selected = false, false end
-        roundScore, scoreIndex = 0, 0
+        roundScore, scoreIndex, usedCombos = 0, 0, {}
+        Bosses.roll_glitch(fm)
         rollFree()
     elseif key == "return" and state == "selecting" then
         confirmSelection()
@@ -713,3 +784,21 @@ end
 function love.quit()
     Settings.save()
 end
+
+-- Trailer mode (trailer.lua): `lovec . --trailer` / `--endless`, or a trailer.flag / endless.flag next to main.lua
+local function trailerWanted()
+    if love.filesystem.getInfo("trailer.flag") or love.filesystem.getInfo("endless.flag") then return true end
+    for _, a in ipairs(arg or {}) do if a == "--trailer" or a == "--endless" then return true end end
+    return false
+end
+if trailerWanted() then
+    require("trailer").attach({
+        state = function() return state end,          dice = function() return dice end,
+        player = function() return player end,        fm = function() return fm end,
+        shop = function() return shop, shopScreen end, cashout = function() return cashoutScreen end,
+        roundScore = function() return roundScore end,
+    })
+end
+
+-- Showcase scenes (showcase.lua): `lovec . --showcase=scored|bank|scored_colors|bank_colors`, or a showcase.flag
+if require("showcase").wanted() then require("showcase").attach() end

@@ -1,15 +1,19 @@
+local Bosses = require("core.bosses")
+
 local FloorManager = {}
 FloorManager.__index = FloorManager
 
 -- Floor conf
 FloorManager.CONFIG = {
-    total_floors     = 7,       -- reach the top => escape the casino
-    base_target      = 1000,     -- target score on floor 1
-    growth          = 2,      -- multiplier per floor
-    rounds_per_floor  = 6,      -- rounds (Farkle turns) allowed per floor
-    boss_every       = 5,       -- every 5th floor is a boss
-    boss_target_mult  = 1,
-    boss_rounds_penalty = 1,    -- bosses give 1 round less
+    total_floors     = 12,      -- reach the top => escape the casino
+    base_target      = 600,     -- target score on floor 1
+    growth           = 1.5,     -- multiplier per floor (see get_target)
+    -- Target score of every floor (balanced with a bot, see balance_report.md).
+    -- Remove it to use  base_target * growth ^ (floor - 1)  instead.
+    targets          = { 1000, 1500, 2100, 3000, 4300, 6200, 8800, 12500, 18000, 26000, 38000, 55000 },
+    rounds_per_floor = 6,       -- rounds (Farkle turns) allowed per floor
+    boss_every       = 3,       -- every 3rd floor is a boss (see bosses.lua for the rules)
+    boss_target_mult = 1,       -- on top of the boss's own target_mult
     round_to         = 50,      -- scores are multiples of 50
 
     -- Money paid when a floor is cleared (Balatro style, see compute_payout)
@@ -27,6 +31,8 @@ function FloorManager.new(player, config)
     self.cfg = setmetatable(config or {}, { __index = FloorManager.CONFIG })
     self.floor = 0
     self.state = "idle"  -- idle | playing | game_won | game_lost
+    self.boss = nil      -- the boss of the current floor (bosses.lua), nil on a normal floor
+    self.bosses = Bosses.plan(math.floor(self.cfg.total_floors / self.cfg.boss_every), self.cfg.boss_ids)
     return self
 end
 
@@ -34,21 +40,23 @@ function FloorManager:is_boss(n)
     return n % self.cfg.boss_every == 0
 end
 
+-- The boss of floor n (nil on a normal floor)
+function FloorManager:boss_of(n)
+    if not self:is_boss(n) then return nil end
+    return self.bosses[math.floor(n / self.cfg.boss_every)]
+end
+
 function FloorManager:get_target(n)
     local c = self.cfg
-    local t = c.base_target * (c.growth ^ (n - 1))
-    if self:is_boss(n) then
-        t = t * c.boss_target_mult
-    end
+    local t = c.targets and c.targets[n] or c.base_target * (c.growth ^ (n - 1))
+    local boss = self:boss_of(n)
+    if boss then t = t * c.boss_target_mult * (boss.target_mult or 1) end
     return math.floor(t / c.round_to + 0.5) * c.round_to
 end
 
 function FloorManager:get_rounds(n)
-    local r = self.cfg.rounds_per_floor
-    if self:is_boss(n) then
-        r = r - self.cfg.boss_rounds_penalty
-    end
-    return r
+    local boss = self:boss_of(n)
+    return self.cfg.rounds_per_floor + (boss and boss.rounds or 0)
 end
 
 -- Base reward of floor n (what the HUD shows as "to earn")
@@ -105,6 +113,10 @@ function FloorManager:start_next_floor()
     self.rounds_left  = self:get_rounds(self.floor) + self.player:perk("extra_rounds")
     self.rounds_total = self.rounds_left      -- fixed for the floor, even if jokers are sold
     self.score       = 0
+    self.boss        = self:boss_of(self.floor)
+    self.boss_sold0  = self.player.stats.sold        -- Greed boss: a joker sold after this unlocks them
+    self.glitch      = nil
+    Bosses.roll_glitch(self)
     self.state       = "playing"
     return true
 end

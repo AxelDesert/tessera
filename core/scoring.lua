@@ -15,9 +15,19 @@ local Scoring = {}
 
 Scoring.BASE_MULT = 1
 
+-- 1234567 -> "1,234,567"; past a quadrillion -> "1.23e18"; overflow -> "INFINITY"
 function Scoring.formatNumber(n)
-    if n == math.floor(n) then return string.format("%d", n) end
-    return string.format("%.1f", n)
+    if n ~= n or math.abs(n) == math.huge then return "INFINITY" end
+    if math.abs(n) >= 1e15 then
+        local e = math.floor(math.log10(math.abs(n)))
+        local m = n / 10 ^ e
+        if math.abs(m) >= 9.995 then m, e = m / 10, e + 1 end
+        return ("%.2fe%d"):format(m, e)
+    end
+    if n ~= math.floor(n) then return string.format("%.1f", n) end
+    local s = string.format("%d", math.abs(n))
+    s = s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+    return (n < 0 and "-" or "") .. s
 end
 local fmt = Scoring.formatNumber
 
@@ -63,7 +73,9 @@ function Scoring.compute(values, jokers, extra)
     local chips, mult = 0, Scoring.BASE_MULT
     local steps, names = {}, {}
 
+    local scale = extra and extra.chip_scale or 1        -- boss "The Flint": combos give fewer Chips
     for _, e in ipairs(entries) do
+        if scale ~= 1 then e.chips = math.floor(e.chips * scale) end
         chips, mult = chips + e.chips, mult + e.mult
         names[#names + 1] = e.label
         steps[#steps + 1] = {

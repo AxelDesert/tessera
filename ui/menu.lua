@@ -508,12 +508,12 @@ local function buildScreens()
 
     ---- how to play ----------------------------------------------------
     local STEPS = {
-        { "The goal",     "Every floor has a target score and a limited number of rounds. Reach the target before you run out. Clear all 7 floors to escape the casino." },
+        { "The goal",     "Every floor has a target score and a limited number of rounds. Reach the target before you run out. Clear all 12 floors to escape the casino." },
         { "Roll",         "Press SPACE to roll your dice. Click the dice that score, then press ENTER to confirm. Every selected die must belong to a combo." },
         { "Chips x Mult", "Each combo adds Chips and Mult. Your score is Chips x Mult, so stacking Mult pays off. Press H any time to see every combo." },
         { "Push or bank", "After scoring, press R to roll the dice you have left, or B to bank your points. Use all six dice and you get six fresh ones: HOT DICE!" },
         { "Farkle!",      "If a roll has nothing that scores, you FARKLE and lose everything you built up in that round. Greed is expensive." },
-        { "Shop",         "Clearing a floor pays out cash, with interest on your savings. Spend it on Jokers that bend the rules, and click a Joker to sell it. Every 5th floor is a boss with one round less." },
+        { "Shop",         "Clearing a floor pays out cash, with interest on your savings. Spend it on Jokers that bend the rules, and click a Joker to sell it. Every 3rd floor is a boss that bends one rule: read its name in the sidebar." },
         { "Special dice", "The shop sells colored dice that replace one of your six for the whole run. Hover a die on the table to see what it does." },
         { "Cards",        "Combo cards upgrade the Chips or the Mult of a combo. Charms are one-time tricks. Click a card, or press its number, to use or sell it." },
     }
