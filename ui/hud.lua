@@ -5,6 +5,7 @@
 local Theme  = require("ui.theme")
 local Button = require("ui.button")
 local Screen = require("ui.screen")
+local Scoring = require("core.scoring")
 
 local HUD = {}
 
@@ -126,7 +127,7 @@ function HUD.draw(fm, player, roundScore, x, y, w)
     love.graphics.setFont(f.normal)
     Theme.color("text")
     Theme.printf("Score at least", ix, iy + 2, iw, "center")
-    chipNumber(tostring(fm.target), "mult", ix + iw / 2, iy + ih / 2, iw - 20, Z(52))
+    chipNumber(Scoring.formatNumber(fm.target), "mult", ix + iw / 2, iy + ih / 2, iw - 20, Z(52))
     love.graphics.setFont(f.small)
     Theme.color("text")
     local earn = Theme.fonts.small:getWidth("to earn ")
@@ -148,16 +149,22 @@ function HUD.draw(fm, player, roundScore, x, y, w)
     local C = HUD.counters
     local score = C.score and C.score.value or fm.score
     local shownRound = C.round and C.round.value or roundScore
-    local scx = sx + sw / 2 - (shownRound > 0 and Z(40) or 0)
+    -- the "+round" text sits on the right; the floor score is centered in what is left
+    local roundW = shownRound > 0 and f.small:getWidth("+" .. Scoring.formatNumber(shownRound)) + 24 or 0
+    roundW = math.min(roundW, sw * 0.62)
+    local scx = sx + (sw - roundW) / 2
     popped(C.score and C.score.pop or 0, scx, sy + sh / 2, function()
-        chipNumber(tostring(score), score >= fm.target and "gold" or "text", scx, sy + sh / 2 - 2, sw - 40, Z(44))
+        chipNumber(Scoring.formatNumber(score), score >= fm.target and "gold" or "text", scx, sy + sh / 2 - 2, sw - roundW - 40, Z(44))
     end)
     if shownRound > 0 then
         local rxr = sx + sw - 14
         popped(C.round and C.round.pop or 0, rxr - 30, sy + sh / 2, function()
             love.graphics.setFont(f.small)
             Theme.color("gold")
-            Theme.printf("+" .. shownRound, sx, sy + (sh - f.small:getHeight()) / 2 - 2, sw - 14, "right")
+            local text = "+" .. Scoring.formatNumber(shownRound)
+            local tw = f.small:getWidth(text)
+            local k = math.min(1, (sw * 0.62 - 24) / tw)
+            Theme.print(text, sx + sw - 14 - tw * k, sy + sh / 2 - 2, 0, k, k, 0, math.floor(f.small:getHeight() / 2))
         end)
     end
 

@@ -21,8 +21,52 @@ local FarkleAnim = {
     fps = 24 -- 40 frames at 24fps takes about 1.6 seconds
 }
 
+-- The Farkle sting: a crunchy impact, then a descending "wah wah wah waaah" with a wobbly
+-- last note. Synthesized like the other sounds (ui/fx.lua), so there is no audio file to ship.
+local function makeSound()
+    local rate = 22050
+    -- { start, length, frequency, end frequency, vibrato }
+    local notes = {
+        { 0.16, 0.26, 311, 300, 0 },
+        { 0.44, 0.26, 294, 283, 0 },
+        { 0.72, 0.26, 277, 266, 0 },
+        { 1.00, 0.85, 262, 220, 1 },
+    }
+    local total = 1.9
+    local sd = love.sound.newSoundData(math.floor(total * rate), rate, 16, 1)
+    local lp, phase = 0, 0
+    for i = 0, sd:getSampleCount() - 1 do
+        local t = i / rate
+        local v = 0
+        -- impact: low thump + a burst of noise
+        if t < 0.2 then
+            local k = (1 - t / 0.2) ^ 2
+            v = v + (math.random() * 2 - 1) * 0.55 * k
+            v = v + math.sin(2 * math.pi * (90 - 200 * t) * t) * 0.7 * k
+        end
+        -- the sad brass notes (pulse wave, softened below)
+        for _, n in ipairs(notes) do
+            local nt = t - n[1]
+            if nt >= 0 and nt < n[2] then
+                local p = nt / n[2]
+                local f = n[3] + (n[4] - n[3]) * p * p
+                if n[5] > 0 then f = f * (1 + 0.025 * math.sin(2 * math.pi * 6 * nt) * math.min(1, nt / 0.2)) end
+                phase = phase + f / rate
+                local duty = 0.25 + 0.2 * math.min(1, nt / 0.08)          -- "wah": the tone opens up
+                local wave = (phase % 1) < duty and 1 or -1
+                local env = math.min(1, nt / 0.015) * (1 - p) ^ (n[5] > 0 and 0.8 or 0.5)
+                v = v + wave * env * 0.32
+            end
+        end
+        lp = lp + (v - lp) * 0.35                                          -- one-pole low-pass
+        sd:setSample(i, math.max(-1, math.min(1, lp)))
+    end
+    return love.audio.newSource(sd, "static")
+end
+
 -- CALL THIS ONCE IN love.load() IN YOUR main.lua
 function FarkleAnim.load()
+    FarkleAnim.sound = makeSound()
     -- Load the spritesheet image
     FarkleAnim.spritesheet = love.graphics.newImage("assets/farke_anim_spritesheet.png")
     FarkleAnim.quads = {}
@@ -54,6 +98,11 @@ function FarkleAnim.load()
 end
 
 function FarkleAnim.trigger()
+    if FarkleAnim.sound and Settings.data.sfx > 0 then      -- Options > Sound effects
+        local s = FarkleAnim.sound:clone()
+        s:setVolume(Settings.data.sfx)
+        s:play()
+    end
     FarkleAnim.active = true
     FarkleAnim.timer = 0
     FarkleAnim.shake = 40

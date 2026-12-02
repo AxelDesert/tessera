@@ -24,6 +24,7 @@ local ShopScreen = require("ui.shop_screen")
 local CashoutScreen = require("ui.cashout_screen")
 local DiceBoard  = require("ui.dice_board")
 local FarkleAnim   = require("ui.animation")
+local HotDice      = require("ui.hot_dice")
 local Menu         = require("ui.menu")
 local Fx           = require("ui.fx")
 local Celebration  = require("ui.celebration")
@@ -130,6 +131,7 @@ function love.load()
     Background.load()
     DiceBoard.load()
     FarkleAnim.load()
+    HotDice.load()
     Fx.load()
     source = love.audio.newSource("audio/music.mp3", "stream")
     
@@ -467,6 +469,7 @@ function love.update(dt)
     JokerBar.update(dt)
     DiceBoard.update(dt, dice, state == "selecting")
     FarkleAnim.update(dt)
+    HotDice.update(dt)
 
     -- sidebar counters
     scoreC:set(fm.score); roundC:set(roundScore); moneyC:set(player.money)
@@ -529,7 +532,11 @@ function love.update(dt)
             end
             
             message = "+" .. pendingScore .. "  |  R = re-roll, B = bank"
-            if allKept then message = "HOT DICE! 6 fresh dice  |  R = re-roll, B = bank" end
+            if allKept then
+                message = "HOT DICE! 6 fresh dice  |  R = re-roll, B = bank"
+                HotDice.trigger(AREA_X + AREA_W / 2, 400)
+                Fx.shake(0.5)
+            end
             state = "decide"
         end
     end
@@ -616,6 +623,7 @@ function love.draw()
     Fx.draw()
     love.graphics.pop()
 
+    HotDice.draw()
     FarkleAnim.draw()
     Menu.draw()          -- pause overlay + screen fades
     ComboHelp.draw()
@@ -713,3 +721,21 @@ end
 function love.quit()
     Settings.save()
 end
+
+-- Trailer mode (trailer.lua): `lovec . --trailer` / `--endless`, or a trailer.flag / endless.flag next to main.lua
+local function trailerWanted()
+    if love.filesystem.getInfo("trailer.flag") or love.filesystem.getInfo("endless.flag") then return true end
+    for _, a in ipairs(arg or {}) do if a == "--trailer" or a == "--endless" then return true end end
+    return false
+end
+if trailerWanted() then
+    require("trailer").attach({
+        state = function() return state end,          dice = function() return dice end,
+        player = function() return player end,        fm = function() return fm end,
+        shop = function() return shop, shopScreen end, cashout = function() return cashoutScreen end,
+        roundScore = function() return roundScore end,
+    })
+end
+
+-- Showcase scenes (showcase.lua): `lovec . --showcase=scored|bank|scored_colors|bank_colors`, or a showcase.flag
+if require("showcase").wanted() then require("showcase").attach() end
